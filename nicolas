@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PDF/Imagen → Word con IA</title>
+<style>
+body { font-family: Arial, sans-serif; max-width: 900px; margin: 30px auto; padding: 0 20px; color: #0f172a; }
+h1 { font-size: 1.8rem; text-align: center; margin-bottom: 20px; }
+label { display: block; margin-top: 15px; font-weight: bold; }
+input[type=file] { margin-top: 5px; }
+button { margin-top: 10px; padding: 10px 15px; border-radius: 5px; background: #0369a1; color: white; border: none; cursor: pointer; }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+textarea { width: 100%; height: 150px; margin-top: 10px; border-radius: 5px; padding: 8px; border: 1px solid #ccc; }
+#log { margin-top: 10px; color: #0369a1; }
+</style>
+
+<!-- Librerías necesarias -->
+<script src="https://unpkg.com/tesseract.js@4.1.1/dist/tesseract.min.js"></script>
+<script src="https://unpkg.com/pdfjs-dist@2.16.105/build/pdf.min.js"></script>
+<script type="module" src="https://unpkg.com/docx@9.5.1/build/index.js"></script>
+
+</head>
+<body>
+
+<h1>PDF/Imagen → Word con IA</h1>
+
+<label>Sube tus archivos (PDF / JPG / PNG):</label>
+<input type="file" id="fileInput" accept=".pdf,image/*" multiple>
+<button id="processBtn">Procesar y Generar Word</button>
+<button id="downloadBtn" disabled>Descargar Word</button>
+
+<div id="log"></div>
+
+<label>Texto reconocido:</label>
+<textarea id="recognizedText" readonly></textarea>
+
+<script>
+import { Document, Packer, Paragraph, TextRun } from 'https://unpkg.com/docx@9.5.1/build/index.js';
+
+// PDF.js worker
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://unpkg.com/pdfjs-dist@2.16.105/build/pdf.worker.min.js';
+
+let finalDocBlob = null;
+
+// Función para OCR de imágenes
+async function ocrImage(file) {
+    const { createWorker } = Tesseract;
+    const worker = createWorker();
+    await worker.load();
+    await worker.loadLanguage('spa'); // idioma español
+    await worker.initialize('spa');
+    const { data: { text } } = await worker.recognize(file);
+    await worker.terminate();
+    return text;
+}
+
+// Función para extraer texto de PDF página por página
+async function extractTextFromPDF(file) {
+    const arrayBuffer = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({data: arrayBuffer}).promise;
+    let fullText = '';
+    for (let i = 1; i <= pdf.numPages; i++) {
+        document.getElementById('log').innerText = `Procesando página ${i} de ${pdf.numPages}...`;
+        const page = await pdf.getPage(i);
+        const textContent = await page.getTextContent();
+        const pageText = textContent.items.map(item => item.str).join(' ');
+        fullText += `\n\n--- Página ${i} ---\n\n${pageText}`;
+    }
+    return fullText;
+}
+
+// Función para generar archivo Word
+async function generateWord(text) {
+    const doc = new Document();
+    const lines = text.split('\n').filter(l => l.trim() !== '');
+    lines.forEach(line => {
+        const p = new Paragraph({ children: [ new TextRun(line) ] });
+        doc.addSection({ children: [p] });
+    });
+    const blob = await Packer.toBlob(doc);
+    finalDocBlob = blob;
+    document.getElementById('downloadBtn').disabled = false;
+    document.getElementById('log').innerText = 'Archivo Word listo para descargar.';
+}
+
+// Procesar archivos
+document.getElementById('processBtn').addEventListener('click', async () => {
+    const files = Array.from(document.getElementById('fileInput').files);
+    if (!files.length) { alert('Selecciona al menos un archivo'); return; }
+
+    document.getElementById('processBtn').disabled = true;
+    document.getElementById('recognizedText').value = '';
+    document.getElementById('log').innerText = 'Procesando archivos...';
+
+    let fullText = '';
+    for (const file of files) {
+        if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+            fullText += await extractTextFromPDF(file);
+        } else if (file.type.startsWith('image/')) {
+            fullText += await ocrImage(file);
+        } else {
+            console.warn('Tipo de archivo no soportado:', file.name);
+        }
+    }
+
+    document.getElementById('recognizedText').value = fullText;
+
+    // Aquí podrías llamar a tu IA para procesar palabra por palabra
+    // Por ejemplo, usar una API de traducción o GPT:
+    // fullText = await processWithAI(fullText);
+
+    await generateWord(fullText);
+    document.getElementById('processBtn').disabled = false;
+});
+
+// Descargar Word
+document.getElementById('downloadBtn').addEventListener('click', () => {
+    if (!finalDocBlob) return;
+    const url = URL.createObjectURL(finalDocBlob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'document.docx';
+    a.click();
+    URL.revokeObjectURL(url);
+});
+</script>
+
+</body>
+</html>
